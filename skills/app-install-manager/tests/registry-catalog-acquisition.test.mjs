@@ -1030,6 +1030,33 @@ test('Skill contract has no fixed official/local Registry fallback and resolves 
   assert.ok(skill.indexOf('### 执行前协议') < skill.indexOf('`docker version`'))
 })
 
+test('服务安装的四个长请求各自只传一个顶层 timeoutMs，连接超时错误码仍为 timeout', async () => {
+  const doc = (await readFile(legacyServicesPath, 'utf8')).replace(/\r\n/g, '\n')
+  const examples = [...doc.matchAll(/^ *```yaml\n([\s\S]*?)^ *```/gm)]
+    .map(([, block]) => block)
+    .filter(block => /^ *tool: HttpRequest\s*$/m.test(block))
+  const expected = [
+    ['PATCH', '/api/installed-entries/<entryId>/<deviceId>', 120000],
+    ['POST', '/api/mcp/install', 300000],
+    ['POST', '/api/mcp/test-connection', 150000],
+    ['POST', '/api/agents/desirecore/mcp-servers', 150000],
+  ]
+  for (const [method, path, ms] of expected) {
+    const matches = examples.filter(block => block.includes(`<agent-service-port>${path}\n`))
+    assert.equal(matches.length, 1, path)
+    const [block] = matches
+    const indent = block.match(/^( *)parameters:$/m)[1] + '  '
+    assert.ok(block.includes(`\n${indent}method: ${method}\n`), path)
+    const fields = block.match(/^ *(?:timeout|timeoutMs):[^#\r\n]*/gm) ?? []
+    assert.deepEqual(fields.map(field => field.trimEnd()), [`${indent}timeoutMs: ${ms}`], path)
+  }
+  const guidance = doc.slice(0, doc.indexOf('tool: HttpRequest'))
+  assert.match(guidance, /只传一个超时字段/)
+  assert.match(guidance, /只声明旧名 `timeout`[^\n]+替换 `timeoutMs`/)
+  assert.match(doc, /`connectionTest\.errorCode` 为 `timeout`/)
+  assert.doesNotMatch(doc, /必须显式传 `timeout`|服务端的测试仍在后台继续/)
+})
+
 test('MCP 首装先做连接测试再注册，回滚与残留出口只用服务端签发的 runtimeServerId', async () => {
   const doc = await readFile(legacyServicesPath, 'utf8')
   const description = doc.split('\n').find((line) => line.startsWith('description:'))
@@ -1081,8 +1108,7 @@ test('MCP 首装先做连接测试再注册，回滚与残留出口只用服务�
   assert.match(doc, /\*\*回滚的无信封 DELETE 返回 409\*\*[^\n]*照常用同一 operationId PATCH `failed` 结算/)
   // 被接替、要求重试时都不得自己写意图
   assert.match(doc, /不调用任何 PUT（带不带 `retryOf` 都不行）/)
-  // 带 receipt 的 PATCH 显式传 timeout；没有响应时先复核再原样重发，拿到拒绝码前不回滚
-  assert.match(doc, /method: PATCH\n  timeout: 120000/)
+  // PATCH 没有响应时先复核再原样重发，拿到拒绝码前不回滚
   assert.match(doc, /用完全相同的请求体[^]*?拿到明确的拒绝码之前不回滚/)
-  assert.match(doc, /^version: "1\.5\.0"$/m)
+  assert.match(doc, /^version: "1\.5\.1"$/m)
 })
