@@ -1,7 +1,7 @@
 ---
 name: 应用安装管理
 description: 经目录快照或已安装生命周期收据 resolver 授权后安装/卸载/启停 docker-app、native-app 原生应用与 mcp/http-api 服务（docker-app：解析 manifest/installGuide → 跑 docker compose → 健康校验 → 回写安装状态；mcp 服务：使用 resolver 返回的 install/connection 执行安装与连接测试 → 已连通或需授权才注册到 Agent → 回写状态）。Use when 用户要求"安装 Dify/n8n 等应用"、"安装某 MCP 服务"、"卸载某应用/服务"、"启动/停止/重启某应用"，或安装/卸载请求以"请安装/卸载 {名称} 到/从 {设备}"形式到达。
-version: "1.5.0"
+version: "1.5.1"
 type: procedural
 risk_level: high
 status: enabled
@@ -9,7 +9,7 @@ disable-model-invocation: true
 tags: [installation, docker, mcp, registry, app-management]
 metadata:
   author: desirecore
-  updated_at: "2026-11-20"
+  updated_at: "2026-12-26"
 ---
 
 # app-install-manager 技能
@@ -49,6 +49,11 @@ DesireCore 的安装是**委派式**的——界面发送自然语言说明加�
   （`<根目录>` 为你的 AgentFS 根，生产为 `~/.desirecore`，开发隔离为 `~/.desirecore-dev`，以自我感知里的实际根目录为准）
 - agent-service API：`http://127.0.0.1:<agent-service-port>`（端口见自我感知；mcp 服务安装、连接测试、注册，以及按
   runtimeServerId 回滚或删除残留用）
+
+下文显式指定等待时间的四个示例使用 `HttpRequest` 的顶层参数 `timeoutMs`（毫秒）。**每次只传一个超时字段**。
+若当前工具只声明旧名 `timeout`，用它替换 `timeoutMs`，数值不变。声明不清时先用当前客户端的工具发现功能确认。
+仍无法确认时，不发起需长时间等待的请求，也不用实际请求试探参数。按下文相应阶段的规则停止并结算。
+仅结算失败或恢复原状态且不带新收据的 PATCH 可省略等待参数。无法确认回写结果时如实说明。
 
 ### 执行前协议：精确机器消息 → ownership / resolver（强制）
 
@@ -241,19 +246,20 @@ reasons）是否删除、是否在编辑器里启用一份停用的本机配置�
 
 **所有「回写安装记录」都用这一方式**——不要再直接 file-write 改 `installed-entries.json`（除非端点不可用时降级）。这样 installed-entries 成为「你校验后回写的事实」，界面以它为准。
 
-**首选：PATCH 端点**（结构化 + 原子写 + 自动广播刷新前端）：
+**优先用 PATCH 原子回写并通知前端刷新。** 下例只展示共用字段。MCP 首装或重装成功时，按服务安装流程
+第 6 步把服务端签发的 `runtimeServerId` 和原始候选收据交给 `build-receipt-patch`，用它输出的完整
+请求体回写，不能省略 `catalogReceipt` 和 `version`。
 
 ```yaml
 tool: HttpRequest
 parameters:
   url: http://127.0.0.1:<agent-service-port>/api/installed-entries/<entryId>/<deviceId>
   method: PATCH
-  timeout: 120000   # 带 receipt 的 PATCH 会在服务端重跑 resolver；HttpRequest 缺省只等 30 秒
+  timeoutMs: 120000   # 带 receipt 的 PATCH 会在服务端重跑 resolver；HttpRequest 缺省只等 30 秒
   body:
     sourceId: <locator 中的精确 sourceId>
     operationId: <locator.operation.operationId>
     status: installed        # 六枚举之一
-    # version: "<新版本>"    # 可选，重装升级时更新版本号
 ```
 
 - `200` → 回写成功，前端自动刷新，**无需**再手动改文件。
@@ -360,7 +366,7 @@ parameters:
    parameters:
      url: http://127.0.0.1:<agent-service-port>/api/mcp/install
      method: POST
-     timeout: 300000   # 安装命令 + 安装后连接测试；HttpRequest 缺省只等 30 秒
+     timeoutMs: 300000   # 安装命令 + 安装后连接测试；HttpRequest 缺省只等 30 秒
      body:
        install: <manifest.install 原样>
        connection: <manifest.connection 原样>   # 传入则安装后自动测连接
@@ -368,7 +374,11 @@ parameters:
    ```
    返回 `data.steps`（每条命令 exitCode/stdout/stderr）与 `data.connectionTest`。无 API 可用时用 `bash` 逐条跑
    `postInstall`，再按下面的复测做连接测试。
-   **必须显式传 `timeout`**：npx / uvx 类 stdio 服务首次启动要先下载运行环境或依赖，较新的客户端给 stdio 连接测试的期限是 120 秒（旧客户端 30 秒），期限后还要等子进程关闭；`HttpRequest` 缺省 30 秒会先于服务端结束，只能看到「请求超时 (30s)」，服务端的测试仍在后台继续。`connectionTest.errorCode` 为 `timeout` 时，较新的客户端会在说明里写明服务端进程从未回复（首次下载依赖未完成的样子）：包管理器通常保留已下载的部分，可以再单独测一次连接（见下方复测）。
+   **请显式设置上例的等待时间。** npx / uvx 类 stdio 服务首次启动可能要下载依赖。连接测试最长 120 秒
+   （旧客户端 30 秒），之后还要等子进程关闭。`HttpRequest` 缺省只等 30 秒。当前客户端在请求断开时
+   会取消连接测试，已启动的安装命令仍可能继续。无响应时按下方规则处理，不重放安装命令。
+   收到响应且 `connectionTest.errorCode` 为 `timeout` 时，若提示服务端进程从未回复，可能是首次下载尚未完成。
+   包管理器通常保留已下载的部分，可按下方规则单独复测一次。
 
    先按响应分类，再决定是否注册：
    - HTTP 200 且 `success:false`：某条 postInstall 失败，响应里没有 connectionTest。不注册，按「失败处理」的
@@ -402,7 +412,7 @@ parameters:
    parameters:
      url: http://127.0.0.1:<agent-service-port>/api/mcp/test-connection
      method: POST
-     timeout: 150000   # stdio 连接测试最长 120 秒，另加关闭子进程的时间
+     timeoutMs: 150000   # stdio 连接测试最长 120 秒，另加关闭子进程的时间
      body:
        connection: <与第 3 步相同的 connection>
    ```
@@ -416,7 +426,7 @@ parameters:
    parameters:
      url: http://127.0.0.1:<agent-service-port>/api/agents/desirecore/mcp-servers
      method: POST
-     timeout: 150000   # 重装到新版本时端点会先连接验证新包（stdio 最长 120 秒）
+     timeoutMs: 150000   # 重装到新版本时端点会先连接验证新包（stdio 最长 120 秒）
      body:
        serverId: <entryId>
        config: <manifest.connection 原样>
