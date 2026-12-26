@@ -1081,8 +1081,75 @@ test('MCP 首装先做连接测试再注册，回滚与残留出口只用服务�
   assert.match(doc, /\*\*回滚的无信封 DELETE 返回 409\*\*[^\n]*照常用同一 operationId PATCH `failed` 结算/)
   // 被接替、要求重试时都不得自己写意图
   assert.match(doc, /不调用任何 PUT（带不带 `retryOf` 都不行）/)
-  // 带 receipt 的 PATCH 显式传 timeout；没有响应时先复核再原样重发，拿到拒绝码前不回滚
-  assert.match(doc, /method: PATCH\n  timeout: 120000/)
+  // 带 receipt 的 PATCH 没有响应时先复核再原样重发，拿到拒绝码前不回滚
   assert.match(doc, /用完全相同的请求体[^]*?拿到明确的拒绝码之前不回滚/)
-  assert.match(doc, /^version: "1\.5\.0"$/m)
+  assert.match(doc, /^version: "1\.5\.1"$/m)
+})
+
+const timeoutKeys = ['timeout', 'timeoutMs']
+const timeoutPlaceholder = '<超时参数名>'
+// 来自固定客户端提交的 HttpRequest params 与 buildStrictInputSchema，省略展示用 description。
+const httpRequestSchemas = JSON.parse(await readFile(join(here, 'fixtures', 'http-request-schemas.json'), 'utf8'))
+
+function renderHttpRequestParameters(parameters, schema) {
+  assert.ok(schema?.type === 'object' && schema.properties &&
+    !['allOf', 'anyOf', 'oneOf'].some(key => Object.hasOwn(schema, key)), '需要明确的当前参数声明')
+  const declared = timeoutKeys.filter(key => Object.hasOwn(schema.properties, key))
+  assert.equal(declared.length, 1, '需要唯一声明的超时字段')
+  const [key] = declared
+  const { [timeoutPlaceholder]: milliseconds, ...parametersWithoutTimeout } = parameters
+  assert.ok(timeoutKeys.every(name => !Object.hasOwn(parametersWithoutTimeout, name)), '模板不能预填超时字段')
+  const limit = schema.properties[key]
+  assert.ok(['number', 'integer'].includes(limit.type) && Number.isInteger(milliseconds) &&
+    milliseconds >= limit.minimum && milliseconds <= limit.maximum, '声明必须接受模板的等待值')
+  return { ...parametersWithoutTimeout, [key]: milliseconds }
+}
+
+test('四个 HttpRequest 模板在两份固定客户端声明下使用唯一合法超时字段', async () => {
+  const doc = await readFile(legacyServicesPath, 'utf8')
+  const templates = [...doc.matchAll(/^([ \t]*)```json\n([\s\S]*?)^\1```[ \t]*$/gm)]
+    .map(([, , source]) => source)
+    .filter((source) => source.includes(`"${timeoutPlaceholder}"`))
+    .map((source) => JSON.parse(source))
+  const host = 'http://127.0.0.1:<agent-service-port>'
+  assert.deepEqual(templates.map(({ tool, parameters }) => [tool, parameters.method,
+    parameters.url, parameters[timeoutPlaceholder], Object.keys(parameters.body)]), [
+    ['HttpRequest', 'PATCH', `${host}/api/installed-entries/<entryId>/<deviceId>`, 120000, ['sourceId', 'operationId', 'status']],
+    ['HttpRequest', 'POST', `${host}/api/mcp/install`, 300000, ['install', 'connection', 'catalogAcquisition']],
+    ['HttpRequest', 'POST', `${host}/api/mcp/test-connection`, 150000, ['connection']],
+    ['HttpRequest', 'POST', `${host}/api/agents/desirecore/mcp-servers`, 150000, ['serverId', 'config', 'catalogAcquisition']],
+  ])
+
+  for (const [version, key] of [['10.0.219', 'timeout'], ['10.0.220', 'timeoutMs']]) {
+    const { inputSchema } = httpRequestSchemas[version]
+    for (const { parameters } of templates) {
+      const args = renderHttpRequestParameters(parameters, inputSchema)
+      assert.deepEqual(Object.keys(args).filter(name => timeoutKeys.includes(name)), [key])
+      assert.equal(args[key], parameters[timeoutPlaceholder])
+      assert.equal(inputSchema.additionalProperties, false)
+      assert.ok(Object.keys(args).every(name => Object.hasOwn(inputSchema.properties, name)))
+      assert.ok(inputSchema.required.every(name => Object.hasOwn(args, name)))
+      assert.ok(typeof args.url === 'string' && args.url.length >= inputSchema.properties.url.minLength)
+      assert.ok(inputSchema.properties.method.enum.includes(args.method))
+      assert.ok(args.body && typeof args.body === 'object' && !Array.isArray(args.body))
+    }
+  }
+  assert.match(doc, /`connectionTest\.errorCode` 为 `timeout`/)
+  assert.match(doc, /`errorCode` 为 `timeout` 或 `cancelled`/)
+  assert.match(doc, /只有本轮\s+声明并允许使用 `ToolCatalog` 或 `LoadTools`/)
+  assert.match(doc, /不得发送安装、测试、登记或回写请求来试探字段/)
+})
+
+test('超时模板在声明缺失、不认识、双键或组合二义时拒绝生成参数', () => {
+  const parameters = { [timeoutPlaceholder]: 150000 }
+  const oldSchema = httpRequestSchemas['10.0.219'].inputSchema
+  const newSchema = httpRequestSchemas['10.0.220'].inputSchema
+  assert.throws(() => renderHttpRequestParameters(parameters), /需要明确/)
+  assert.throws(() => renderHttpRequestParameters(parameters, { type: 'object', properties: { waitMs: { type: 'integer' } } }), /唯一声明/)
+  assert.throws(() => renderHttpRequestParameters(parameters, {
+    ...oldSchema, properties: { ...oldSchema.properties, timeoutMs: newSchema.properties.timeoutMs },
+  }), /唯一声明/)
+  assert.throws(() => renderHttpRequestParameters(parameters, { ...newSchema, oneOf: [oldSchema, newSchema] }), /需要明确/)
+  assert.throws(() => renderHttpRequestParameters({ ...parameters, timeout: 150000 }, newSchema), /不能预填/)
+  assert.throws(() => renderHttpRequestParameters({ [timeoutPlaceholder]: 300001 }, newSchema), /接受模板的等待值/)
 })
