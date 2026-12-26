@@ -1,7 +1,7 @@
 ---
 name: 应用安装管理
 description: 经目录快照或已安装生命周期收据 resolver 授权后安装/卸载/启停 docker-app、native-app 原生应用与 mcp/http-api 服务（docker-app：解析 manifest/installGuide → 跑 docker compose → 健康校验 → 回写安装状态；mcp 服务：使用 resolver 返回的 install/connection 执行安装与连接测试 → 已连通或需授权才注册到 Agent → 回写状态）。Use when 用户要求"安装 Dify/n8n 等应用"、"安装某 MCP 服务"、"卸载某应用/服务"、"启动/停止/重启某应用"，或安装/卸载请求以"请安装/卸载 {名称} 到/从 {设备}"形式到达。
-version: "1.5.1"
+version: "1.5.2"
 type: procedural
 risk_level: high
 status: enabled
@@ -50,10 +50,15 @@ DesireCore 的安装是**委派式**的——界面发送自然语言说明加�
 - agent-service API：`http://127.0.0.1:<agent-service-port>`（端口见自我感知；mcp 服务安装、连接测试、注册，以及按
   runtimeServerId 回滚或删除残留用）
 
-下文显式指定等待时间的四个示例使用 `HttpRequest` 的顶层参数 `timeoutMs`（毫秒）。**每次只传一个超时字段**。
-若当前工具只声明旧名 `timeout`，用它替换 `timeoutMs`，数值不变。声明不清时先用当前客户端的工具发现功能确认。
-仍无法确认时，不发起需长时间等待的请求，也不用实际请求试探参数。按下文相应阶段的规则停止并结算。
-仅结算失败或恢复原状态且不带新收据的 PATCH 可省略等待参数。无法确认回写结果时如实说明。
+使用下文四个显式等待示例前，核对本轮实际可调用的 `HttpRequest` 声明。只有 `timeoutMs` 或 `timeout` 中
+恰好一个顶层字段被声明且接受示例给出的毫秒值时，才按原权限与审批流程发送。仅声明 `timeoutMs` 时用示例原键。
+仅声明旧名 `timeout` 时，用它替换 `timeoutMs`，数值不变。
+
+声明缺失或不明确、两键同时声明或均未声明、无法接受指定值时，暂停该请求。只有本轮已声明且获准使用
+`ToolCatalog` 或 `LoadTools` 时，才按其各自声明查询或加载，之后重新核对实际可调用的 `HttpRequest` 声明。
+不得用安装、复测、登记或回写请求试探字段，也不得省略显式等待来回退到 30 秒、另找工具探测或盲目重发。
+无法核对参数不属于 API 不可用，按相应阶段规则停止并结算。仅结算失败或恢复原状态且不带新收据的 PATCH
+可省略等待参数。无法确认回写结果时如实说明。
 
 ### 执行前协议：精确机器消息 → ownership / resolver（强制）
 

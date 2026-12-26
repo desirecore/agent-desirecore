@@ -1,7 +1,7 @@
 ---
 name: 应用安装管理
 description: 根据目标、README、源码、SQL、配置或目录材料自主安装、维护和核验软件，登记实际实例。统一交接与记账，不要求标准安装脚本。兼容旧应用和服务协议。
-version: "1.7.3"
+version: "1.7.4"
 requiredClientVersion: "10.0.172"
 type: procedural
 risk_level: high
