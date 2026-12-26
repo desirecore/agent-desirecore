@@ -1,7 +1,7 @@
 ---
 name: 应用安装管理
 description: 经目录快照或已安装生命周期收据 resolver 授权后安装/卸载/启停 docker-app、native-app 原生应用与 mcp/http-api 服务（docker-app：解析 manifest/installGuide → 跑 docker compose → 健康校验 → 回写安装状态；mcp 服务：使用 resolver 返回的 install/connection 执行安装与连接测试 → 已连通或需授权才注册到 Agent → 回写状态）。Use when 用户要求"安装 Dify/n8n 等应用"、"安装某 MCP 服务"、"卸载某应用/服务"、"启动/停止/重启某应用"，或安装/卸载请求以"请安装/卸载 {名称} 到/从 {设备}"形式到达。
-version: "1.5.1"
+version: "1.5.2"
 type: procedural
 risk_level: high
 status: enabled
@@ -49,6 +49,16 @@ DesireCore 的安装是**委派式**的——界面发送自然语言说明加�
   （`<根目录>` 为你的 AgentFS 根，生产为 `~/.desirecore`，开发隔离为 `~/.desirecore-dev`，以自我感知里的实际根目录为准）
 - agent-service API：`http://127.0.0.1:<agent-service-port>`（端口见自我感知；mcp 服务安装、连接测试、注册，以及按
   runtimeServerId 回滚或删除残留用）
+
+使用下文四个显式等待示例前，核对本轮实际可调用的 `HttpRequest` 声明。只有 `timeoutMs` 或 `timeout` 中
+恰好一个顶层字段被声明且接受示例给出的毫秒值时，才按原权限与审批流程发送。仅声明 `timeoutMs` 时用示例原键。
+仅声明旧名 `timeout` 时，用它替换 `timeoutMs`，数值不变。
+
+声明缺失或不明确、两键同时声明或均未声明、无法接受指定值时，暂停该请求。只有本轮已声明且获准使用
+`ToolCatalog` 或 `LoadTools` 时，才按其各自声明查询或加载，之后重新核对实际可调用的 `HttpRequest` 声明。
+不得用安装、复测、登记或回写请求试探字段，也不得省略显式等待来回退到 30 秒、另找工具探测或盲目重发。
+无法核对参数不属于 API 不可用，按相应阶段规则停止并结算。仅结算失败或恢复原状态且不带新收据的 PATCH
+可省略等待参数。无法确认回写结果时如实说明。
 
 ### 执行前协议：精确机器消息 → ownership / resolver（强制）
 
@@ -237,40 +247,25 @@ candidate、runtimeServerId 或连接测试结论。
 reasons）是否删除、是否在编辑器里启用一份停用的本机配置，都属于超出范围的操作：先说明并询问，用户
 选择之前只结算，不删除、不启用。
 
-### HttpRequest 的超时参数
-
-使用下文带显式等待的模板前，核对本轮实际可调用的 `HttpRequest` 参数声明。仅声明 `timeoutMs` 时就用
-`timeoutMs`，仅声明 `timeout` 时就用 `timeout`。将模板中的 `<超时参数名>` 替换为唯一声明的字段，保留
-示例给出的毫秒值，并按原权限和审批流程调用。
-
-声明缺失、不明确、同时提供两个字段、两个都未提供，或声明无法接受该等待值时，暂停本次调用。只有本轮
-声明并允许使用 `ToolCatalog` 或 `LoadTools` 时，才按它们各自的声明查询或加载，随后再核对实际可调用的
-`HttpRequest` 声明。不得发送安装、测试、登记或回写请求来试探字段，也不得省略参数回退到默认 30 秒、
-改用其他工具探测或盲目重发。字段暂时无法核对不属于下文的 API 不可用情形。
-
 ### 回写安装记录的统一方式（端点优先，404 降级）
 
 **所有「回写安装记录」都用这一方式**——不要再直接 file-write 改 `installed-entries.json`（除非端点不可用时降级）。这样 installed-entries 成为「你校验后回写的事实」，界面以它为准。
 
-**首选：PATCH 端点**（结构化 + 原子写 + 自动广播刷新前端）：
+**优先用 PATCH 原子回写并通知前端刷新。** 下例只展示共用字段。MCP 首装或重装成功时，按服务安装流程
+第 6 步把服务端签发的 `runtimeServerId` 和原始候选收据交给 `build-receipt-patch`，用它输出的完整
+请求体回写，不能省略 `catalogReceipt` 和 `version`。
 
-```json
-{
-  "tool": "HttpRequest",
-  "parameters": {
-    "url": "http://127.0.0.1:<agent-service-port>/api/installed-entries/<entryId>/<deviceId>",
-    "method": "PATCH",
-    "<超时参数名>": 120000,
-    "body": {
-      "sourceId": "<locator 中的精确 sourceId>",
-      "operationId": "<locator.operation.operationId>",
-      "status": "installed"
-    }
-  }
-}
+```yaml
+tool: HttpRequest
+parameters:
+  url: http://127.0.0.1:<agent-service-port>/api/installed-entries/<entryId>/<deviceId>
+  method: PATCH
+  timeoutMs: 120000   # 带 receipt 的 PATCH 会在服务端重跑 resolver；HttpRequest 缺省只等 30 秒
+  body:
+    sourceId: <locator 中的精确 sourceId>
+    operationId: <locator.operation.operationId>
+    status: installed        # 六枚举之一
 ```
-
-状态取原有六个枚举值之一。重装升级时 `body.version` 可选，用于更新版本号。带 receipt 的 PATCH 会在服务端重跑 resolver。
 
 - `200` → 回写成功，前端自动刷新，**无需**再手动改文件。
 - `400` → status/sourceId 非法，检查取值。
@@ -371,25 +366,24 @@ reasons）是否删除、是否在编辑器里启用一份停用的本机配置�
    不读取或合并本地同 ID 条目。
 3. **执行安装并做连接测试**（优先走 API，逐条跑 `postInstall` 命令 + 安装后连接测试；连接测试的结论决定第 4 步
    是否注册）：
-   ```json
-   {
-     "tool": "HttpRequest",
-     "parameters": {
-       "url": "http://127.0.0.1:<agent-service-port>/api/mcp/install",
-       "method": "POST",
-       "<超时参数名>": 300000,
-       "body": {
-         "install": "<manifest.install 原样>",
-         "connection": "<manifest.connection 原样>",
-         "catalogAcquisition": "<parse-message 输出的 request 原样>"
-       }
-     }
-   }
+   ```yaml
+   tool: HttpRequest
+   parameters:
+     url: http://127.0.0.1:<agent-service-port>/api/mcp/install
+     method: POST
+     timeoutMs: 300000   # 安装命令 + 安装后连接测试；HttpRequest 缺省只等 30 秒
+     body:
+       install: <manifest.install 原样>
+       connection: <manifest.connection 原样>   # 传入则安装后自动测连接
+       catalogAcquisition: <parse-message 输出的 request 原样>
    ```
-   将正文里的占位字符串替换成对应的原始对象。传入 `body.connection` 时，端点会在安装后自动测连接。
    返回 `data.steps`（每条命令 exitCode/stdout/stderr）与 `data.connectionTest`。无 API 可用时用 `bash` 逐条跑
    `postInstall`，再按下面的复测做连接测试。
-   **必须用已核对的超时字段显式等待**。npx / uvx 类 stdio 服务首次启动要先下载运行环境或依赖，较新的客户端给 stdio 连接测试的期限是 120 秒（旧客户端 30 秒），期限后还要等子进程关闭；`HttpRequest` 缺省 30 秒会先于服务端结束，只能看到「请求超时 (30s)」，服务端的测试仍在后台继续。`connectionTest.errorCode` 为 `timeout` 时，较新的客户端会在说明里写明服务端进程从未回复（首次下载依赖未完成的样子）：包管理器通常保留已下载的部分，可以再单独测一次连接（见下方复测）。
+   **请显式设置上例的等待时间。** npx / uvx 类 stdio 服务首次启动可能要下载依赖。连接测试最长 120 秒
+   （旧客户端 30 秒），之后还要等子进程关闭。`HttpRequest` 缺省只等 30 秒。当前客户端在请求断开时
+   会取消连接测试，已启动的安装命令仍可能继续。无响应时按下方规则处理，不重放安装命令。
+   收到响应且 `connectionTest.errorCode` 为 `timeout` 时，若提示服务端进程从未回复，可能是首次下载尚未完成。
+   包管理器通常保留已下载的部分，可按下方规则单独复测一次。
 
    先按响应分类，再决定是否注册：
    - HTTP 200 且 `success:false`：某条 postInstall 失败，响应里没有 connectionTest。不注册，按「失败处理」的
@@ -418,41 +412,31 @@ reasons）是否删除、是否在编辑器里启用一份停用的本机配置�
      按上面分类。
 
    复测（`POST /api/mcp/test-connection`，只测连接，不带 catalogAcquisition，不重跑安装命令）：
-   ```json
-   {
-     "tool": "HttpRequest",
-     "parameters": {
-       "url": "http://127.0.0.1:<agent-service-port>/api/mcp/test-connection",
-       "method": "POST",
-       "<超时参数名>": 150000,
-       "body": {
-         "connection": "<与第 3 步相同的 connection>"
-       }
-     }
-   }
+   ```yaml
+   tool: HttpRequest
+   parameters:
+     url: http://127.0.0.1:<agent-service-port>/api/mcp/test-connection
+     method: POST
+     timeoutMs: 150000   # stdio 连接测试最长 120 秒，另加关闭子进程的时间
+     body:
+       connection: <与第 3 步相同的 connection>
    ```
-   用第 3 步的连接对象填写 `body.connection`。等待值包含 stdio 连接测试最长 120 秒和子进程关闭的时间。
    HTTP 200 且 `data.status === 'connected'` 为已连通（工具数是 `data.toolCount`）；HTTP 200 且
    `data.status === 'needs_auth'` 为需授权（授权指引在 `data.message`）；400（`invalid_config`）与 500（其它
    `errorCode`，说明在 `error`）为失败；复测请求再次超时也按失败处理。复测没有服务端在途保护，期间若被界面重试
    接替，第 4 步会收到不带 reasons 的 409。
 4. **注册到 Agent**（只在第 3 步结论为已连通或需授权时；让 MCP 工具下轮可用）：
-   ```json
-   {
-     "tool": "HttpRequest",
-     "parameters": {
-       "url": "http://127.0.0.1:<agent-service-port>/api/agents/desirecore/mcp-servers",
-       "method": "POST",
-       "<超时参数名>": 150000,
-       "body": {
-         "serverId": "<entryId>",
-         "config": "<manifest.connection 原样>",
-         "catalogAcquisition": "<parse-message 输出的 request 原样>"
-       }
-     }
-   }
+   ```yaml
+   tool: HttpRequest
+   parameters:
+     url: http://127.0.0.1:<agent-service-port>/api/agents/desirecore/mcp-servers
+     method: POST
+     timeoutMs: 150000   # 重装到新版本时端点会先连接验证新包（stdio 最长 120 秒）
+     body:
+       serverId: <entryId>
+       config: <manifest.connection 原样>
+       catalogAcquisition: <parse-message 输出的 request 原样>
    ```
-   将 `config` 和 `catalogAcquisition` 的占位字符串替换成对应的原始对象。重装到新版本时，端点会先测试新包的连接，stdio 连接测试最长 120 秒。
    端点锁内 read-modify-write 写入 agent.json 的 `mcp_servers`（首装与普通替换写入 `enabled: true`；目录重装到
    新版本、stdio 且方法为 npx/uvx 时保留原配置的启用状态）——**勿手工编辑 agent.json**（绕锁会丢并发更新）。catalog 响应的 `data.runtimeServerId` 是服务端签发的复合 ownership key；
    不得用 entryId、显示名或调用方值代替。
