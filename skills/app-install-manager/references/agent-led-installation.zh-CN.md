@@ -44,6 +44,8 @@ POST /api/registry/acquisitions/resolve，body 为上述对象。只有 success=
 - 响应丢失先用原 submissionId 查询提交，或重读实例/运行事实；登记失败只修登记。不要为省调用跳过审批、身份核验或把历史成功当作当前健康。
 - 插件例外（物化定义 `productKind: plugin`）：上面的候选纳管、启动合同与 runtime_read/runtime_start 不适用。不启动候选、不调用 runtime_enroll，prepare_release 成功后直接提交；回执 `activation: pending`、`reason: plugin_enablement_required` 表示已安装待启用。随后据实 record_verification（只核验到固定材料、逐文件摘要与客户端能力），再由用户在插件设置启用。详见[贡献安装与启停](plugin-contributions.zh-CN.md)。
 
+逐实例等待自己的 `commit_release` 成功，再保留准确的 installationId、返回的 revision 和 releaseDigest。核对当前安装和实际检查结果，提交与检查完成后在活动服务宿主获取新的 UTC ISO `observation.observedAt`；不得沿用 prepare、任务开始或其他实例的时间。不得早于当前记录的观察时间，也不能伪造更晚的时间。若明确被拒 `application_observation_time_invalid` 且核实该核验未落盘，重读同一安装、重新核验并实际取时，以新的核验 ID 补记，不重装；响应未知或丢失则保持原核验 ID 和完全相同正文恢复，不能改写已提交的报告。
+
 ## 实际资源占用
 
 副作用前 POST /api/installed-entries/resource-claims：`{material, operation:"claim", resources:["实际绝对安装目录或稳定的容器/项目定位符"]}`。material 使用 resolve 原文。所有任务对同一资源使用同一种定位方式；Windows 盘符目录会规范大小写/分隔符，其他 locator 应保持稳定。共享数据库还要按服务器/库名领取占用，不能只锁软件目录。

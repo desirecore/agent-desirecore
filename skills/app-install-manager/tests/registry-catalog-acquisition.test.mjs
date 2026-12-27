@@ -1006,6 +1006,24 @@ test('首装观察示例复用 resolver material，不将 install 改为 manage'
   assert.match(recovery, /响应未知不能如此处理/)
 })
 
+test('固定发行物逐实例提交后重新取实际核验时间，未知回执不改正文', async () => {
+  const readGuide = name => readFile(join(here, '..', 'references', name), 'utf8')
+  const en = await readGuide('agent-led-installation.md')
+  const zh = await readGuide('agent-led-installation.zh-CN.md')
+  assert.match(en, /its own `commit_release` succeeds/)
+  assert.match(en, /fresh UTC ISO `observation\.observedAt`/)
+  assert.match(en, /another installation's timestamp/)
+  assert.match(en, /application_observation_time_invalid.*verification is confirmed unrecorded.*without reinstalling/)
+  assert.match(en, /unknown or lost response.*original verification ID and identical body/)
+  assert.match(zh, /自己的 `commit_release` 成功/)
+  assert.match(zh, /新的 UTC ISO `observation\.observedAt`/)
+  assert.match(zh, /其他实例的时间/)
+  assert.match(zh, /application_observation_time_invalid.*核验未落盘.*不重装/)
+  assert.match(zh, /响应未知或丢失.*原核验 ID 和完全相同正文/)
+  assert.match(await readGuide('plugin-contributions.md'), /this plugin's own `commit_release` succeeds.*fresh observation time/)
+  assert.match(await readGuide('plugin-contributions.zh-CN.md'), /本插件自己的 `commit_release` 成功后.*新的实际观察时间/)
+})
+
 test('卸载不扩大到未知父目录，证据必须实际存在', async () => {
   const skill = await readFile(skillPath, 'utf8')
   const api = await readFile(join(here, '..', 'references', 'recording-api.md'), 'utf8')

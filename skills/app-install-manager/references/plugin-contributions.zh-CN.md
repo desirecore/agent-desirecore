@@ -16,7 +16,7 @@
 
 - 不启动候选进程、不调用 `runtime_enroll`，也不把插件服务登记为 Agent 的 MCP 服务。插件没有需要纳管的候选：常驻服务由宿主在用户启用后按包内受核验运行描述启动和管理。`prepare_release` 成功后直接提交。
 - 提交回执 `activation: pending`、`reason: plugin_enablement_required` 表示已安装、等待启用，不是失败；不调用 `runtime_read` 或 `runtime_start`。若客户端对插件提交仍返回 `application_runtime_contract_missing`，说明它尚未支持这条路径：停止并说明客户端需更新，不改为纳管候选，也不改用通用观察 PATCH。
-- 随后据实调用 `record_verification`。启用前能核验的只有固定材料、逐文件摘要与客户端能力：这些检查通过才写 verified，scope 写明只核验到这一层，不声称功能已可用。协调器只接入核验为 verified 的安装的贡献；没有 verified 记录时，插件设置会提示安装尚未核验、不接入贡献。
+- 等待本插件自己的 `commit_release` 成功后，按通用 v2 流程取得新的实际观察时间，再据实调用 `record_verification`。启用前能核验的只有固定材料、逐文件摘要与客户端能力：这些检查通过才写 verified，scope 写明只核验到这一层，不声称功能已可用。协调器只接入核验为 verified 的安装的贡献；没有 verified 记录时，插件设置会提示安装尚未核验、不接入贡献。
 - 然后请用户到插件设置启用（设置界面背后是下文的 `PATCH /api/installed-entries/<installationId>/extension-settings`；用户明确要求由 Agent 启用时按该接口提交）。启用后的状态以插件设置与对应功能页面为准，启用前的核验记录不代表功能已验证。
 
 这类安装没有 `deployment.descriptor`：宿主从本用户受管的 release 目录读取材料，先核验归属、清单与逐文件摘要，包内引用按相对物化定义文件的路径带摘要读取，常驻服务的安装目录就是该 release 目录。不要为补描述去取 resourceRef、另写 AppDefinition 或再用 PATCH 登记。
